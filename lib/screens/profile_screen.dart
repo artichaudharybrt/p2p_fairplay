@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../services/auth_service.dart';
 import '../main.dart';
 import '../utils/responsive.dart';
-import 'login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -19,12 +17,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
   bool _isOfflineMode = false;
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
-  
-  // API Keys state
-  List<Map<String, dynamic>> _apiKeys = [];
-  bool _isApiKeysLoading = true;
-  bool _isCreatingApiKey = false;
-  final TextEditingController _apiKeyNameController = TextEditingController();
 
   @override
   void initState() {
@@ -37,13 +29,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
     );
     _loadUserData();
-    _loadApiKeys();
   }
 
   @override
   void dispose() {
     _animationController.dispose();
-    _apiKeyNameController.dispose();
     super.dispose();
   }
 
@@ -115,12 +105,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: const Text('Unable to load profile data. Please try logging in again.'),
+                  content: const Text('Unable to load profile data. Please set up again.'),
                   backgroundColor: AppColors.error,
                   behavior: SnackBarBehavior.floating,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   action: SnackBarAction(
-                    label: 'Login',
+                    label: 'Reset',
                     textColor: Colors.white,
                     onPressed: _logout,
                   ),
@@ -181,108 +171,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     }
   }
 
-  Future<void> _loadApiKeys() async {
-    print('[PROFILE] 🔑 Loading API keys...');
-    setState(() {
-      _isApiKeysLoading = true;
-    });
-    
-    try {
-      final response = await _authService.getApiKeys();
-      final keysData = response['data'] ?? [];
-      
-      setState(() {
-        _apiKeys = List<Map<String, dynamic>>.from(keysData);
-        _isApiKeysLoading = false;
-      });
-      print('[PROFILE] ✅ API keys loaded: ${_apiKeys.length}');
-    } catch (e) {
-      print('[PROFILE] ❌ Error loading API keys: $e');
-      setState(() {
-        _isApiKeysLoading = false;
-      });
-    }
-  }
-
-  Future<void> _createApiKey() async {
-    final name = _apiKeyNameController.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Please enter API key name'),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
-      return;
-    }
-    
-    setState(() {
-      _isCreatingApiKey = true;
-    });
-    
-    try {
-      await _authService.createApiKey(name: name);
-      _apiKeyNameController.clear();
-      
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Row(
-              children: [
-                Icon(Icons.check_circle, color: Colors.white, size: 18),
-                SizedBox(width: 12),
-                Text('API key created successfully!'),
-              ],
-            ),
-            backgroundColor: AppColors.success,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        );
-      }
-      
-      // Reload API keys
-      await _loadApiKeys();
-    } catch (e) {
-      print('[PROFILE] ❌ Error creating API key: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: ${e.toString().replaceAll('Exception: ', '')}'),
-            backgroundColor: AppColors.error,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        );
-      }
-    } finally {
-      setState(() {
-        _isCreatingApiKey = false;
-      });
-    }
-  }
-
-  void _copyToClipboard(String text, String label) {
-    Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.copy, color: Colors.white, size: 18),
-            const SizedBox(width: 12),
-            Text('$label copied to clipboard'),
-          ],
-        ),
-        backgroundColor: AppColors.success,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-    );
-  }
-
   Future<void> _logout() async {
     showDialog(
       context: context,
@@ -320,10 +208,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 Navigator.of(context).pop();
                 try {
                   await _authService.logoutEverywhere();
+                  await _authService.clearApiKeySetup();
                   if (mounted) {
                     Navigator.of(context).pushAndRemoveUntil(
                       MaterialPageRoute(
-                        builder: (context) => const LoginScreen(),
+                        builder: (context) => const AuthWrapper(),
                       ),
                       (route) => false,
                     );
@@ -364,7 +253,6 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                 child: RefreshIndicator(
                   onRefresh: () async {
                     await _loadUserData();
-                    await _loadApiKeys();
                   },
                   color: AppColors.primary,
                   child: Center(
@@ -598,20 +486,7 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                             ),
                           ),
                           
-                          SliverToBoxAdapter(child: SizedBox(height: spacing)),
-                          
-                          // API Keys Section
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-                              child: _buildApiKeysSection(),
-                            ),
-                          ),
-                          
                           SliverToBoxAdapter(child: SizedBox(height: Responsive.spacingLarge(context))),
-                          
-
-
                         ],
                       ),
                     ),
@@ -765,354 +640,5 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     } catch (e) {
       return 'Invalid date';
     }
-  }
-
-  Widget _buildApiKeysSection() {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(Responsive.borderRadius(context)),
-        border: Border.all(color: AppColors.surfaceVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header
-          Padding(
-            padding: EdgeInsets.all(Responsive.spacingMedium(context)),
-            child: Row(
-              children: [
-                Container(
-                  padding: EdgeInsets.all(Responsive.spacingSmall(context)),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(Responsive.borderRadius(context) - 4),
-                  ),
-                  child: Icon(Icons.key_rounded, color: AppColors.primary, size: Responsive.iconSizeSmall(context)),
-                ),
-                SizedBox(width: Responsive.spacingSmall(context) * 1.5),
-                Expanded(
-                  child: Text(
-                    'API Keys',
-                    style: TextStyle(
-                      fontSize: Responsive.fontSizeLarge(context),
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-                if (_isApiKeysLoading)
-                  SizedBox(
-                    width: Responsive.iconSizeSmall(context),
-                    height: Responsive.iconSizeSmall(context),
-                    child: const CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.primary,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          
-          // Content
-          if (_isApiKeysLoading)
-            Padding(
-              padding: EdgeInsets.all(Responsive.spacingLarge(context)),
-              child: const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              ),
-            )
-          else if (_apiKeys.isEmpty)
-            // No API Keys - Show Create Form
-            _buildCreateApiKeyForm()
-          else
-            // Show existing API Keys
-            _buildApiKeysList(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCreateApiKeyForm() {
-    return Padding(
-      padding: EdgeInsets.all(Responsive.spacingMedium(context)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            padding: EdgeInsets.all(Responsive.spacingMedium(context)),
-            decoration: BoxDecoration(
-              color: AppColors.warning.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(Responsive.borderRadius(context)),
-              border: Border.all(color: AppColors.warning.withOpacity(0.3)),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.info_outline, color: AppColors.warning, size: Responsive.iconSizeSmall(context)),
-                SizedBox(width: Responsive.spacingSmall(context) * 1.5),
-                Expanded(
-                  child: Text(
-                    'No API keys found. Create one to integrate with your applications.',
-                    style: TextStyle(
-                      fontSize: Responsive.fontSizeSmall(context),
-                      color: AppColors.warning,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(height: Responsive.spacingMedium(context)),
-          
-          // API Key Name Input
-          TextField(
-            controller: _apiKeyNameController,
-            style: TextStyle(fontSize: Responsive.fontSizeMedium(context)),
-            decoration: InputDecoration(
-              labelText: 'API Key Name *',
-              hintText: 'e.g., Production API Key',
-              prefixIcon: Icon(Icons.label_outline, size: Responsive.iconSizeSmall(context)),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(Responsive.borderRadius(context)),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(Responsive.borderRadius(context)),
-                borderSide: const BorderSide(color: AppColors.primary, width: 2),
-              ),
-            ),
-          ),
-          SizedBox(height: Responsive.spacingMedium(context)),
-          
-          // Create Button
-          SizedBox(
-            width: double.infinity,
-            height: Responsive.buttonHeight(context),
-            child: ElevatedButton(
-              onPressed: _isCreatingApiKey ? null : _createApiKey,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(Responsive.borderRadius(context)),
-                ),
-              ),
-              child: _isCreatingApiKey
-                  ? SizedBox(
-                      width: Responsive.iconSizeSmall(context),
-                      height: Responsive.iconSizeSmall(context),
-                      child: const CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.add, size: Responsive.iconSizeSmall(context)),
-                        SizedBox(width: Responsive.spacingSmall(context)),
-                        Text(
-                          'Create API Key',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: Responsive.fontSizeMedium(context),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildApiKeysList() {
-    // Get the first active API key to display
-    final activeKey = _apiKeys.firstWhere(
-      (key) => key['status'] == 'active',
-      orElse: () => _apiKeys.first,
-    );
-    
-    return Padding(
-      padding: EdgeInsets.all(Responsive.spacingMedium(context)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Key Name Badge
-          Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: Responsive.spacingSmall(context) * 1.5,
-              vertical: Responsive.spacingSmall(context) * 0.75,
-            ),
-            decoration: BoxDecoration(
-              color: AppColors.success.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(Responsive.borderRadiusLarge(context)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.check_circle, size: Responsive.fontSizeMedium(context), color: AppColors.success),
-                SizedBox(width: Responsive.spacingSmall(context) * 0.75),
-                Text(
-                  activeKey['name'] ?? 'API Key',
-                  style: TextStyle(
-                    fontSize: Responsive.fontSizeSmall(context),
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.success,
-                  ),
-                ),
-                SizedBox(width: Responsive.spacingSmall(context)),
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: Responsive.spacingSmall(context),
-                    vertical: Responsive.spacingSmall(context) / 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.success,
-                    borderRadius: BorderRadius.circular(Responsive.borderRadius(context) - 2),
-                  ),
-                  child: Text(
-                    (activeKey['status'] ?? 'active').toUpperCase(),
-                    style: TextStyle(
-                      fontSize: Responsive.fontSizeSmall(context) - 2,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(height: Responsive.spacingMedium(context)),
-          
-          // Public Key
-          _buildKeyItem(
-            'Public Key',
-            activeKey['publicKey'] ?? 'Not available',
-            Icons.vpn_key_outlined,
-          ),
-          SizedBox(height: Responsive.spacingSmall(context) * 1.5),
-          
-          // Secret Key
-          _buildKeyItem(
-            'Secret Key',
-            activeKey['secretKey'] ?? 'Not available',
-            Icons.lock_outline,
-          ),
-          SizedBox(height: Responsive.spacingSmall(context) * 1.5),
-          
-          // Client Secret
-          _buildKeyItem(
-            'Client Secret',
-            activeKey['clientSecret'] ?? 'Not available',
-            Icons.security_outlined,
-          ),
-          
-          SizedBox(height: Responsive.spacingMedium(context)),
-
-
-          // If there are multiple keys, show count
-          if (_apiKeys.length > 1) ...[
-            SizedBox(height: Responsive.spacingSmall(context) * 1.5),
-            Text(
-              'You have ${_apiKeys.length} API keys',
-              style: TextStyle(
-                fontSize: Responsive.fontSizeSmall(context),
-                color: AppColors.textSecondary,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildKeyItem(String label, String value, IconData icon) {
-    final displayValue = value.length > 30 
-        ? '${value.substring(0, 15)}...${value.substring(value.length - 10)}'
-        : value;
-    
-    return Container(
-      padding: EdgeInsets.all(Responsive.spacingSmall(context) * 1.5),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceVariant.withOpacity(0.5),
-        borderRadius: BorderRadius.circular(Responsive.borderRadius(context)),
-        border: Border.all(color: AppColors.surfaceVariant),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: AppColors.textSecondary, size: Responsive.iconSizeSmall(context)),
-          SizedBox(width: Responsive.spacingSmall(context) * 1.5),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: Responsive.fontSizeSmall(context) - 1,
-                    color: AppColors.textSecondary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                SizedBox(height: Responsive.spacingSmall(context) / 2),
-                Text(
-                  displayValue,
-                  style: TextStyle(
-                    fontSize: Responsive.fontSizeSmall(context),
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(Responsive.borderRadius(context) / 2),
-              onTap: () => _copyToClipboard(value, label),
-              child: Container(
-                padding: EdgeInsets.all(Responsive.spacingSmall(context)),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(Responsive.borderRadius(context) / 2),
-                ),
-                child: Icon(
-                  Icons.copy_rounded,
-                  color: AppColors.primary,
-                  size: Responsive.iconSizeSmall(context),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildKeyInfoRow(String label, String value) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: Responsive.fontSizeSmall(context),
-            color: AppColors.textSecondary,
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: Responsive.fontSizeSmall(context),
-            fontWeight: FontWeight.w600,
-            color: AppColors.textPrimary,
-          ),
-        ),
-      ],
-    );
   }
 }

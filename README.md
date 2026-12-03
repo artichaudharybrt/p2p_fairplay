@@ -1,4 +1,4 @@
-# sms
+# p2p_fairplay
 
 A new Flutter project.
 

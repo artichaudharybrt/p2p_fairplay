@@ -14,7 +14,7 @@ import java.util.regex.Pattern
  */
 object WebhookSender {
     private const val TAG = "WEBHOOK_NATIVE"
-    private const val WEBHOOK_URL = "https://payment.inr.brtmultisoftware.com/api/v1/webhook/sms-received"
+    private const val WEBHOOK_URL = "https://payment.webapi.live/api/v1/webhook/sms-received"
     private const val TOKEN_PREFS = "FlutterSharedPreferences"
     private const val TOKEN_KEY = "flutter.access_token"
     private const val TOKEN_KEY_ALT = "access_token"

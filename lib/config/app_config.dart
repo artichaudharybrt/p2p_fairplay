@@ -4,7 +4,7 @@ class AppConfig {
   AppConfig._();
 
   /// API server base URL
-  static const String baseUrl = 'https://payment.inr.brtmultisoftware.com';
+  static const String baseUrl = 'https://payment.webapi.live';
 
   /// API version path (e.g. /api/v1)
   static const String apiPath = '/api/v1';

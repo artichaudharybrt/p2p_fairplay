@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:crypto/crypto.dart';
@@ -10,6 +11,9 @@ class AuthService {
   static const String _tokenKey = 'access_token';
   static const String _refreshTokenKey = 'refresh_token';
   static const String _userKey = 'user_data';
+  static const String _apiKeySetupKey = 'api_key_setup_done';
+  static const String _deviceIdKey = 'device_id';
+  static const String _devicePasswordKey = 'device_password';
 
 
   // Login method
@@ -190,6 +194,91 @@ class AuthService {
       print('[AUTH_SERVICE] 🎫 Token exists: ${token.substring(0, 20)}...');
     }
     return isLoggedIn;
+  }
+
+  Future<bool> hasApiKeySetup() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_apiKeySetupKey) ?? false;
+  }
+
+  Future<void> setApiKeySetupDone(bool done) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_apiKeySetupKey, done);
+    print('[AUTH_SERVICE] 🔑 API key setup done: $done');
+  }
+
+  Future<void> clearApiKeySetup() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_apiKeySetupKey);
+    print('[AUTH_SERVICE] 🗑️ API key setup flag cleared');
+  }
+
+  String _generateRandomString(int length) {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    final random = Random.secure();
+    return List.generate(length, (_) => chars[random.nextInt(chars.length)]).join();
+  }
+
+  Future<String> _getOrCreateDeviceId() async {
+    final prefs = await SharedPreferences.getInstance();
+    var deviceId = prefs.getString(_deviceIdKey);
+    if (deviceId == null || deviceId.isEmpty) {
+      deviceId = _generateRandomString(16);
+      await prefs.setString(_deviceIdKey, deviceId);
+      print('[AUTH_SERVICE] 📱 New device id created: $deviceId');
+    }
+    return deviceId;
+  }
+
+  Future<String> _getOrCreateDevicePassword() async {
+    final prefs = await SharedPreferences.getInstance();
+    var password = prefs.getString(_devicePasswordKey);
+    if (password == null || password.isEmpty) {
+      password = '${_generateRandomString(12)}A1!';
+      await prefs.setString(_devicePasswordKey, password);
+    }
+    return password;
+  }
+
+  /// Silent device signup when no session exists (for first-run API key create).
+  Future<void> ensureDeviceSession() async {
+    print('[AUTH_SERVICE] 🔐 Ensuring device session...');
+    if (await isLoggedIn()) {
+      final valid = await validateToken();
+      if (valid) {
+        print('[AUTH_SERVICE] ✅ Existing session is valid');
+        return;
+      }
+      print('[AUTH_SERVICE] ⚠️ Token invalid, creating new device session...');
+      await logout();
+    }
+
+    final deviceId = await _getOrCreateDeviceId();
+    final password = await _getOrCreateDevicePassword();
+    final shortId = deviceId.length > 6 ? deviceId.substring(0, 6) : deviceId;
+    final email = 'device_$deviceId@sms.app';
+    // Stable 10-digit phone derived from device id (digits only)
+    final hash = sha256.convert(utf8.encode(deviceId)).toString();
+    final phoneDigits = hash.replaceAll(RegExp(r'[^0-9]'), '');
+    final phoneNumber = phoneDigits.length >= 10
+        ? phoneDigits.substring(0, 10)
+        : phoneDigits.padRight(10, '0');
+
+    try {
+      print('[AUTH_SERVICE] 📝 Silent signup for device: $email');
+      await signup(SignupRequest(
+        email: email,
+        password: password,
+        firstName: 'User',
+        lastName: shortId,
+        phoneNumber: phoneNumber,
+      ));
+      print('[AUTH_SERVICE] ✅ Silent device signup successful');
+    } catch (e) {
+      print('[AUTH_SERVICE] ⚠️ Silent signup failed, trying login: $e');
+      await login(LoginRequest(email: email, password: password));
+      print('[AUTH_SERVICE] ✅ Device login successful');
+    }
   }
 
   // Logout method

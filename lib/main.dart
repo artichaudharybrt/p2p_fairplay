@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/sms_service.dart';
 import 'services/auth_service.dart';
-import 'screens/login_screen.dart';
 import 'screens/main_navigation_screen.dart';
 import 'utils/responsive.dart';
 
@@ -345,7 +344,7 @@ class AuthWrapper extends StatefulWidget {
 class _AuthWrapperState extends State<AuthWrapper> with SingleTickerProviderStateMixin {
   final AuthService _authService = AuthService();
   bool _isLoading = true;
-  bool _isLoggedIn = false;
+  String? _bootError;
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
@@ -364,7 +363,7 @@ class _AuthWrapperState extends State<AuthWrapper> with SingleTickerProviderStat
       CurvedAnimation(parent: _animationController, curve: Curves.elasticOut),
     );
     _animationController.forward();
-    _checkAuthStatus();
+    _bootApp();
   }
 
   @override
@@ -373,46 +372,23 @@ class _AuthWrapperState extends State<AuthWrapper> with SingleTickerProviderStat
     super.dispose();
   }
 
-  Future<void> _checkAuthStatus() async {
-    print('[AUTH_WRAPPER] 🔍 Checking authentication status...');
+  /// Silent session only — no API key screen. Then SMS listen → POST works.
+  Future<void> _bootApp() async {
+    print('[AUTH_WRAPPER] 🚀 Booting (no API key required)...');
     try {
-      final isLoggedIn = await _authService.isLoggedIn();
-      print('[AUTH_WRAPPER] 🔐 Is logged in: $isLoggedIn');
-      
-      if (isLoggedIn) {
-        final isTokenValid = await _authService.validateToken();
-        print('[AUTH_WRAPPER] 🎫 Token valid: $isTokenValid');
-        
-        if (isTokenValid) {
-          final userData = await _authService.getUserData();
-          if (userData != null) {
-            print('[AUTH_WRAPPER] 👤 Found user data: ${userData['firstName']} ${userData['lastName']}');
-          }
-          setState(() {
-            _isLoggedIn = true;
-            _isLoading = false;
-          });
-        } else {
-          print('[AUTH_WRAPPER] ❌ Token invalid, logging out...');
-          await _authService.logout();
-          setState(() {
-            _isLoggedIn = false;
-            _isLoading = false;
-          });
-        }
-      } else {
-        setState(() {
-          _isLoggedIn = false;
-          _isLoading = false;
-        });
-      }
-      
-      print('[AUTH_WRAPPER] ✅ Auth status check completed');
-    } catch (e) {
-      print('[AUTH_WRAPPER] ❌ Error checking auth status: $e');
+      await _authService.ensureDeviceSession();
+      if (!mounted) return;
       setState(() {
-        _isLoggedIn = false;
         _isLoading = false;
+        _bootError = null;
+      });
+      print('[AUTH_WRAPPER] ✅ Ready — SMS will auto post when received');
+    } catch (e) {
+      print('[AUTH_WRAPPER] ❌ Boot error: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _bootError = e.toString().replaceAll('Exception: ', '');
       });
     }
   }
@@ -487,7 +463,45 @@ class _AuthWrapperState extends State<AuthWrapper> with SingleTickerProviderStat
       );
     }
 
-    return _isLoggedIn ? const MainNavigationScreen() : const LoginScreen();
+    if (_bootError != null) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.wifi_off_rounded, size: 48, color: AppColors.error),
+                const SizedBox(height: 16),
+                const Text(
+                  'Could not start',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _bootError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  onPressed: () {
+                    setState(() {
+                      _isLoading = true;
+                      _bootError = null;
+                    });
+                    _bootApp();
+                  },
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return const MainNavigationScreen();
   }
 }
 
@@ -552,30 +566,18 @@ class _SmsHomePageState extends State<SmsHomePage> with SingleTickerProviderStat
     print('[SMS_HOME] 🚪 Logout initiated...');
     try {
       await _authService.logoutEverywhere();
+      await _authService.clearApiKeySetup();
       try {
         await _smsLifecycleChannel.invokeMethod('stopSmsMonitorService');
       } catch (_) {}
       print('[SMS_HOME] ✅ Logout successful');
       if (mounted) {
-        print('[SMS_HOME] 🧭 Navigating to login screen...');
-        Navigator.of(context).pushReplacement(
+        print('[SMS_HOME] 🧭 Restarting app session...');
+        Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(
-            builder: (context) => const LoginScreen(),
+            builder: (context) => const AuthWrapper(),
           ),
-        );
-        
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Row(
-              children: [
-                Icon(Icons.check_circle, color: Colors.white, size: 20),
-                SizedBox(width: 12),
-                Text('Logged out successfully'),
-              ],
-            ),
-            backgroundColor: AppColors.success,
-            duration: const Duration(seconds: 2),
-          ),
+          (route) => false,
         );
       }
     } catch (e) {
@@ -613,18 +615,7 @@ class _SmsHomePageState extends State<SmsHomePage> with SingleTickerProviderStat
               const Text('Logout'),
             ],
           ),
-          content: const Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Are you sure you want to logout?'),
-              SizedBox(height: 8),
-              Text(
-                'You will need to login again to access the app.',
-                style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
-              ),
-            ],
-          ),
+          content: const Text('Are you sure you want to logout?'),
           actions: <Widget>[
             TextButton(
               child: const Text('Cancel'),
